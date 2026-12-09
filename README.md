@@ -12,7 +12,7 @@ To get up and running with our C# library quickly, follow [The GUIDE](https://bi
 
 ## .NET supported versions
 
-net48, 8.0, 9.0
+net48, 8.0, 9.0, 10.0
 
 ## Support
 
