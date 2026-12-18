@@ -11,6 +11,9 @@ permissions:
 jobs:
   build-release-package:
     runs-on: windows-2022
+    permissions:
+      contents: read
+      id-token: write # lets the job ask GitHub for the OIDC token used by NuGet Trusted Publishing
 
     steps:
       - name: Checkout code
@@ -62,9 +65,12 @@ jobs:
           path: ./artifacts/*.nupkg
           retention-days: 90
 
-      - name: Upload symbol package
-        uses: actions/upload-artifact@v7
+      # Debug symbols are embedded in the DLLs (DotNet.ReproducibleBuilds), so there is no .snupkg.
+      - name: NuGet login (OIDC, temporary API key)
+        uses: NuGet/login@v1
+        id: login
         with:
-          name: bitpay-symbol-package
-          path: ./artifacts/*.snupkg
-          retention-days: 90
+          user: ${{ secrets.NUGET_USER }}
+
+      - name: Push to nuget.org
+        run: dotnet nuget push ./artifacts/BitPay.*.nupkg --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
