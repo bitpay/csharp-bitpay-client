@@ -12,7 +12,9 @@ To get up and running with our C# library quickly, follow [The GUIDE](https://bi
 
 ## .NET supported versions
 
-net48, 8.0, 9.0, 10.0
+.NET Framework 4.8 and .NET 10.
+
+Version 7.0.0 dropped .NET 8 and .NET 9, which reached end of support on November 10, 2026. If you still need them, use version 6.x.
 
 ## Support
 
