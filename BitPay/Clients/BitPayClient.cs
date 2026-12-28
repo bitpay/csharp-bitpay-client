@@ -40,32 +40,16 @@ namespace BitPay.Clients
         public async Task<HttpResponseMessage> Get(string uri, Dictionary<string, dynamic?>? parameters = null,
             bool signatureRequired = true)
         {
-            var fullUrl = _baseUrl + uri;
+            var requestUri = GetRequestUri(uri, parameters);
+            using var request = CreateRequest(HttpMethod.Get, requestUri, null, signatureRequired);
 
-            AddDefaultHeaders();
-
-            if (parameters != null)
-            {
-                fullUrl += "?";
-                foreach (var entry in parameters) fullUrl += entry.Key + "=" + entry.Value + "&";
-
-                fullUrl = fullUrl.Substring(0, fullUrl.Length - 1);
-            }
-            
-            if (signatureRequired)
-            {
-                var signature = KeyUtils.Sign(_ecKey, fullUrl);
-                _httpClient.DefaultRequestHeaders.Add("x-signature", signature);
-                _httpClient.DefaultRequestHeaders.Add("x-identity", KeyUtils.BytesToHex(_ecKey?.GetPublicKey()));
-            }
-            
-            LoggerProvider.GetLogger().LogRequest("GET", fullUrl, null);
+            LoggerProvider.GetLogger().LogRequest("GET", requestUri.AbsoluteUri, null);
 
             HttpResponseMessage result = null!;
 
             try
             {
-                result = await _httpClient.GetAsync(new Uri(fullUrl)).ConfigureAwait(false);
+                result = await _httpClient.SendAsync(request).ConfigureAwait(false);
             }
             catch (Exception e)
             {
@@ -83,27 +67,16 @@ namespace BitPay.Clients
         /// <returns>The HttpResponseMessage of the request</returns>
         public async Task<HttpResponseMessage> Delete(string uri, Dictionary<string, dynamic?>? parameters = null)
         {
-            var fullUrl = _baseUrl + uri;
-            AddDefaultHeaders();
+            var requestUri = GetRequestUri(uri, parameters);
+            using var request = CreateRequest(HttpMethod.Delete, requestUri, null, parameters != null);
 
-            if (parameters != null)
-            {
-                fullUrl += "?";
-                foreach (var entry in parameters) fullUrl += entry.Key + "=" + entry.Value + "&";
-
-                fullUrl = fullUrl.Substring(0, fullUrl.Length - 1);
-                var signature = KeyUtils.Sign(_ecKey, fullUrl);
-                _httpClient.DefaultRequestHeaders.Add("x-signature", signature);
-                _httpClient.DefaultRequestHeaders.Add("x-identity", KeyUtils.BytesToHex(_ecKey?.GetPublicKey()));
-            }
-            
-            LoggerProvider.GetLogger().LogRequest("DELETE", fullUrl, null);
+            LoggerProvider.GetLogger().LogRequest("DELETE", requestUri.AbsoluteUri, null);
             
             HttpResponseMessage result = null!;
             
             try
             {
-                result = await _httpClient.DeleteAsync(new Uri(fullUrl)).ConfigureAwait(false);
+                result = await _httpClient.SendAsync(request).ConfigureAwait(false);
             }
             catch (Exception e)
             {
@@ -115,26 +88,16 @@ namespace BitPay.Clients
 
         public async Task<HttpResponseMessage> Post(string uri, string json, bool signatureRequired = false)
         {
-            using var bodyContent = new StringContent(UnicodeToAscii(json));
-            
-            AddDefaultHeaders();
-            bodyContent.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-            if (signatureRequired)
-            {
-                var signature = KeyUtils.Sign(_ecKey, _baseUrl + uri + json);
-                _httpClient.DefaultRequestHeaders.Add("x-signature", signature);
-                _httpClient.DefaultRequestHeaders.Add("x-identity", _ecKey?.PublicKeyHexBytes);
-            }
+            var requestUri = GetRequestUri(uri);
+            using var request = CreateRequest(HttpMethod.Post, requestUri, json, signatureRequired);
 
-            Uri requestUri = new Uri(_baseUrl + uri);
-            
             HttpResponseMessage result = null!;
             
-            LoggerProvider.GetLogger().LogRequest("POST", requestUri.ToString(), bodyContent.ToString());
+            LoggerProvider.GetLogger().LogRequest("POST", requestUri.ToString(), request.Content?.ToString());
             
             try
             {
-                result = await _httpClient.PostAsync(requestUri, bodyContent).ConfigureAwait(false);
+                result = await _httpClient.SendAsync(request).ConfigureAwait(false);
             }
             catch (Exception e)
             {
@@ -146,24 +109,16 @@ namespace BitPay.Clients
 
         public async Task<HttpResponseMessage> Put(string uri, string json)
         {
-            using var bodyContent = new StringContent(UnicodeToAscii(json));
-            
-            AddDefaultHeaders();
-            bodyContent.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            var requestUri = GetRequestUri(uri);
+            using var request = CreateRequest(HttpMethod.Put, requestUri, json, true);
 
-            var signature = KeyUtils.Sign(_ecKey, _baseUrl + uri + json);
-            _httpClient.DefaultRequestHeaders.Add("x-signature", signature);
-            _httpClient.DefaultRequestHeaders.Add("x-identity", _ecKey?.PublicKeyHexBytes);
-
-            Uri requestUri = new Uri(_baseUrl + uri);
-            
             HttpResponseMessage result = null!;
             
-            LoggerProvider.GetLogger().LogRequest("PUT", requestUri.ToString(), bodyContent.ToString());
+            LoggerProvider.GetLogger().LogRequest("PUT", requestUri.ToString(), request.Content?.ToString());
             
             try
             {
-                result = await _httpClient.PutAsync(new Uri(_baseUrl + uri), bodyContent).ConfigureAwait(false);
+                result = await _httpClient.SendAsync(request).ConfigureAwait(false);
             }
             catch (Exception e)
             {
@@ -173,26 +128,53 @@ namespace BitPay.Clients
             return result;
         }
 
-        private string UnicodeToAscii(string json)
+        private Uri GetRequestUri(string uri, Dictionary<string, dynamic?>? parameters = null)
         {
-            var unicodeBytes = Encoding.Unicode.GetBytes(json);
-            var asciiBytes = Encoding.Convert(Encoding.Unicode, Encoding.ASCII, unicodeBytes);
-            var asciiChars = new char[Encoding.ASCII.GetCharCount(asciiBytes, 0, asciiBytes.Length)];
-            Encoding.ASCII.GetChars(asciiBytes, 0, asciiBytes.Length, asciiChars, 0);
-            return new string(asciiChars);
+            var fullUrl = _baseUrl + uri;
+
+            if (parameters != null)
+            {
+                var query = new List<string>();
+                foreach (var entry in parameters)
+                {
+                    string value = entry.Value?.ToString() ?? "";
+                    query.Add(entry.Key + "=" + Uri.EscapeDataString(value));
+                }
+
+                fullUrl += "?" + string.Join("&", query);
+            }
+
+            return new Uri(fullUrl);
         }
 
-        private void AddDefaultHeaders()
+        // The headers belong to the request and not to the shared HttpClient, because
+        // one client can send several requests at the same time.
+        private HttpRequestMessage CreateRequest(HttpMethod method, Uri requestUri, string? json, bool signatureRequired)
         {
-            _httpClient.DefaultRequestHeaders.Clear();
-            _httpClient.DefaultRequestHeaders.Add("x-accept-version", Config.BitPayApiVersion);
-            _httpClient.DefaultRequestHeaders.Add("x-bitpay-plugin-info", Config.BitPayPluginInfo);
-            _httpClient.DefaultRequestHeaders.Add("x-bitpay-api-frame", Config.BitPayApiFrame);
-            _httpClient.DefaultRequestHeaders.Add("x-bitpay-api-frame-version", Config.BitPayApiFrameVersion);
+            var request = new HttpRequestMessage(method, requestUri);
+
+            request.Headers.Add("x-accept-version", Config.BitPayApiVersion);
+            request.Headers.Add("x-bitpay-plugin-info", Config.BitPayPluginInfo);
+            request.Headers.Add("x-bitpay-api-frame", Config.BitPayApiFrame);
+            request.Headers.Add("x-bitpay-api-frame-version", Config.BitPayApiFrameVersion);
 
             if (!string.IsNullOrEmpty(this._platformInfo)) {
-                _httpClient.DefaultRequestHeaders.Add("x-bitPay-platform-info", this._platformInfo);
+                request.Headers.Add("x-bitPay-platform-info", this._platformInfo);
             }
+
+            if (json != null)
+            {
+                request.Content = new StringContent(json, Encoding.UTF8);
+                request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            }
+
+            if (signatureRequired)
+            {
+                request.Headers.Add("x-signature", KeyUtils.Sign(_ecKey, requestUri.AbsoluteUri + json));
+                request.Headers.Add("x-identity", KeyUtils.BytesToHex(_ecKey?.GetPublicKey()));
+            }
+
+            return request;
         }
     }
 }
