@@ -1,6 +1,7 @@
 // Copyright (c) 2019 BitPay.
 // All rights reserved.
 
+using System.Net.Http;
 using System.Text;
 
 using BitPay;
